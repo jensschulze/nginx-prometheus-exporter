@@ -22,6 +22,7 @@ import (
 
 	"github.com/alecthomas/kingpin/v2"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/collectors/version"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/common/promslog"
@@ -81,7 +82,8 @@ func parseUnixSocketAddress(address string) (string, string, error) {
 }
 
 var (
-	constLabels = map[string]string{}
+	constLabels  = map[string]string{}
+	promRegistry = prometheus.NewRegistry()
 
 	// Command-line flags.
 	webConfig     = kingpinflag.AddFlags(kingpin.CommandLine, ":9113")
@@ -126,7 +128,10 @@ func main() {
 	logger.Info("nginx-prometheus-exporter", "version", common_version.Info())
 	logger.Info("build context", "build_context", common_version.BuildContext())
 
-	prometheus.MustRegister(version.NewCollector(exporterName))
+	constLabelRegisterer := prometheus.WrapRegistererWith(constLabels, promRegistry)
+	constLabelRegisterer.MustRegister(version.NewCollector(exporterName))
+	constLabelRegisterer.MustRegister(collectors.NewGoCollector())
+	constLabelRegisterer.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 
 	if len(*scrapeURIs) == 0 {
 		logger.Error("no scrape addresses provided")
@@ -175,7 +180,7 @@ func main() {
 		}
 	}
 
-	http.Handle(*metricsPath, promhttp.Handler())
+	http.Handle(*metricsPath, promhttp.HandlerFor(promRegistry, promhttp.HandlerOpts{}))
 
 	if *metricsPath != "/" && *metricsPath != "" {
 		landingConfig := web.LandingConfig{
@@ -307,10 +312,10 @@ func registerCollector(logger *slog.Logger, transport *http.Transport,
 			os.Exit(1)
 		}
 		variableLabelNames := collector.NewVariableLabelNames(nil, nil, nil, nil, nil, nil, nil)
-		prometheus.MustRegister(collector.NewNginxPlusCollector(plusClient, "nginxplus", variableLabelNames, labels, logger))
+		promRegistry.MustRegister(collector.NewNginxPlusCollector(plusClient, "nginxplus", variableLabelNames, labels, logger))
 	} else {
 		ossClient := client.NewNginxClient(httpClient, addr)
-		prometheus.MustRegister(collector.NewNginxCollector(ossClient, "nginx", labels, logger))
+		promRegistry.MustRegister(collector.NewNginxCollector(ossClient, "nginx", labels, logger))
 	}
 }
 
